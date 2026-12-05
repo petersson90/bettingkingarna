@@ -1,0 +1,240 @@
+{% extends "betting/base.html" %}
+{% load static %}
+
+{% block content %}
+<div class="container my-4">
+    <h1 class="mb-1">Statistik {{ year }}</h1>
+    <p class="text-muted mb-4">
+        Hela året {{ year }} i tävlingar som inte är exkluderade ({{ total_games }} spelade matcher).
+    </p>
+
+    <!-- Snittpoäng per lagt bet & träffsäkerhet -->
+    <div class="card">
+        <div class="card-header"><strong>Snittpoäng per lagt bet &amp; träffsäkerhet</strong></div>
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Namn</th>
+                        <th class="text-end">Lagda bet</th>
+                        <th class="text-end">Totalpoäng</th>
+                        <th class="text-end">Snitt / bet</th>
+                        <th class="text-end">Träffandel (&gt;0p)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in efficiency_rows %}
+                    <tr>
+                        <td>{{ row.user.first_name|default:row.user.username }}</td>
+                        <td class="text-end">{{ row.placed_bets }}</td>
+                        <td class="text-end">{{ row.total_points }}</td>
+                        <td class="text-end">{{ row.avg_points }}</td>
+                        <td class="text-end">{{ row.hit_rate }}%</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-muted">Ingen data</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Poäng- och missrekord -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-4">
+            {% include "betting/includes/stat_list_card.html" with title="Flest 6p" rows=six_point_rows %}
+        </div>
+        <div class="col-md-4">
+            {% include "betting/includes/stat_list_card.html" with title="Flest 0p" rows=zero_point_rows %}
+        </div>
+        <div class="col-md-4">
+            {% include "betting/includes/stat_list_card.html" with title="Flest missade bet" rows=missed_bet_rows mode="missed" %}
+        </div>
+    </div>
+
+    <!-- Bäst streak -->
+    <div class="card mt-4">
+        <div class="card-header">
+            <strong>Streak (längsta svit utan 0p samt högsta snitt över 3, 5 och 10 matcher)</strong>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-striped table-hover mb-0">
+                <thead>
+                    <tr>
+                        <th>Namn</th>
+                        <th class="text-end">Längsta streak</th>
+                        <th class="text-end">Bästa 3 matcher</th>
+                        <th class="text-end">Bästa 5 matcher</th>
+                        <th class="text-end">Bästa 10 matcher</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in streak_rows %}
+                    <tr>
+                        <td>{{ row.user.first_name|default:row.user.username }}</td>
+                        <td class="text-end"><strong>{{ row.longest_streak }}</strong></td>
+                        <td class="text-end">
+                            {% if row.streak_3 %}<strong>{{ row.streak_3.avg }}</strong> <small class="text-muted">({{ row.streak_3.points }}p)</small>{% else %}<span class="text-muted">-</span>{% endif %}
+                        </td>
+                        <td class="text-end">
+                            {% if row.streak_5 %}<strong>{{ row.streak_5.avg }}</strong> <small class="text-muted">({{ row.streak_5.points }}p)</small>{% else %}<span class="text-muted">-</span>{% endif %}
+                        </td>
+                        <td class="text-end">
+                            {% if row.streak_10 %}<strong>{{ row.streak_10.avg }}</strong> <small class="text-muted">({{ row.streak_10.points }}p)</small>{% else %}<span class="text-muted">-</span>{% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-muted">Ingen data</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Tippade utfall i Malmö-matcher -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-4">
+            {% include "betting/includes/stat_list_card.html" with title="Flest bet på Malmö-vinst" rows=malmo_win_rows mode="malmo" empty_text="Inga sådana bet" %}
+        </div>
+        <div class="col-md-4">
+            {% include "betting/includes/stat_list_card.html" with title="Flest bet på oavgjort (Malmö)" rows=malmo_draw_rows mode="malmo" empty_text="Inga sådana bet" %}
+        </div>
+        <div class="col-md-4">
+            {% include "betting/includes/stat_list_card.html" with title="Flest bet på Malmö-förlust" rows=malmo_loss_rows mode="malmo" empty_text="Inga sådana bet" %}
+        </div>
+    </div>
+
+    <!-- Vanligaste och bästa bet: Malmö hemma -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-6">
+            {% include "betting/includes/stat_list_card.html" with title="Vanligaste bet – Malmö hemma" rows=common_bets_home mode="result" result_style="common" %}
+        </div>
+        <div class="col-md-6">
+            {% include "betting/includes/stat_list_card.html" with title="Bästa bet – Malmö hemma (min "|add:min_bets_threshold|add:" bet)" rows=best_bets_home mode="result" result_style="best" %}
+        </div>
+    </div>
+
+    <!-- Vanligaste och bästa bet: Malmö borta -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-6">
+            {% include "betting/includes/stat_list_card.html" with title="Vanligaste bet – Malmö borta" rows=common_bets_away mode="result" result_style="common" %}
+        </div>
+        <div class="col-md-6">
+            {% include "betting/includes/stat_list_card.html" with title="Bästa bet – Malmö borta (min "|add:min_bets_threshold|add:" bet)" rows=best_bets_away mode="result" result_style="best" %}
+        </div>
+    </div>
+
+    {% if common_bets_other %}
+    <!-- Vanligaste och bästa bet: Övriga matcher -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-6">
+            {% include "betting/includes/stat_list_card.html" with title="Vanligaste bet – Övriga matcher" rows=common_bets_other mode="result" result_style="common" %}
+        </div>
+        <div class="col-md-6">
+            {% include "betting/includes/stat_list_card.html" with title="Bästa bet – Övriga matcher (min "|add:min_bets_threshold|add:" bet)" rows=best_bets_other mode="result" result_style="best" %}
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Konsensus per match -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-header"><strong>Mest konsensus (mest eniga tips)</strong></div>
+                <ul class="list-group list-group-flush">
+                    {% for row in most_consensus %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span>{{ row.game }} <small class="text-muted">({{ row.top_result }}: {{ row.top_count }}/{{ row.total_bets }})</small></span>
+                        <strong>{{ row.top_share }}%</strong>
+                    </li>
+                    {% empty %}
+                    <li class="list-group-item text-muted">Ingen data</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-header"><strong>Minst konsensus (flest olika förslag)</strong></div>
+                <ul class="list-group list-group-flush">
+                    {% for row in least_consensus %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span>{{ row.game }} <small class="text-muted">({{ row.unique_results }} unika på {{ row.total_bets }} bet)</small></span>
+                        <strong>{{ row.unique_results }} st</strong>
+                    </li>
+                    {% empty %}
+                    <li class="list-group-item text-muted">Ingen data</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- Matchsummering & Största tappet -->
+    <div class="row g-4 mt-1">
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-header"><strong>Matchsummering (poäng totalt)</strong></div>
+                <ul class="list-group list-group-flush">
+                    {% if best_game_overall %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span>Mest poänggivande: <strong>{{ best_game_overall.game }}</strong> <small class="text-muted">({{ best_game_overall.avg_points }} p/bet)</small></span>
+                        <strong>{{ best_game_overall.points }}&nbsp;p</strong>
+                    </li>
+                    {% endif %}
+                    {% if worst_game_overall %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span>Minst poänggivande: <strong>{{ worst_game_overall.game }}</strong> <small class="text-muted">({{ worst_game_overall.avg_points }} p/bet)</small></span>
+                        <strong>{{ worst_game_overall.points }}&nbsp;p</strong>
+                    </li>
+                    {% endif %}
+                </ul>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card h-100">
+                <div class="card-header"><strong>Största tappet mot övriga (enskild match)</strong></div>
+                <ul class="list-group list-group-flush">
+                    {% for row in biggest_losses %}
+                    <li class="list-group-item d-flex justify-content-between align-items-center">
+                        <span><strong>{{ row.user.first_name|default:row.user.username }}</strong> i {{ row.game }} <small class="text-muted">({{ row.user_points }}p mot övrigas lägsta {{ row.min_others }}p)</small></span>
+                        <strong>-{{ row.deficit_vs_min }}&nbsp;p</strong>
+                    </li>
+                    {% empty %}
+                    <li class="list-group-item text-muted">Inget tydligt tapp registrerat</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+    </div>
+
+<!-- Målrikaste bet -->
+    <div class="card mt-4">
+        <div class="card-header"><strong>Målrikaste bet</strong></div>
+        <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0">
+                <thead>
+                    <tr>
+                        <th>Namn</th>
+                        <th class="text-end">3 eller fler mål</th>
+                        <th class="text-end">Snittmål</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in high_scoring_rows %}
+                    <tr>
+                        <td>{{ row.user.first_name|default:row.user.username }}</td>
+                        <td class="text-end">{{ row.high_pct }}% <small class="text-muted">({{ row.high_scoring }})</small></td>
+                        <td class="text-end">{{ row.avg_goals }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-muted">Ingen data</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock content %}
