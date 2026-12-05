@@ -1,0 +1,39 @@
+<div class="card h-100">
+    <div class="card-header"><strong>{{ title }}</strong></div>
+    <ul class="list-group list-group-flush">
+        {% for row in rows %}
+        <li class="list-group-item d-flex justify-content-between align-items-center">
+            <span>
+                {% if mode == 'result' %}
+                    <strong>{{ row.result }}</strong>
+                    {% if result_style == 'best' %}
+                        <small class="text-muted">({{ row.count }} bet)</small>
+                    {% elif row.avg_points is not None %}
+                        <small class="text-muted">({{ row.avg_points }} p/bet)</small>
+                    {% endif %}
+                {% else %}
+                    {{ row.user.first_name|default:row.user.username }}
+                    {% if mode == 'missed' %}
+                        <small class="text-muted">({{ row.missing_bets }} ej lagda, {{ row.zero_points }} 0p)</small>
+                    {% elif mode == 'malmo' %}
+                        <small class="text-muted">({{ row.pct }}%)</small>
+                    {% endif %}
+                {% endif %}
+            </span>
+            <strong>
+                {% if mode == 'missed' %}
+                    {{ row.total_missed }}
+                {% elif mode == 'result' and result_style == 'best' %}
+                    {{ row.avg_points }}&nbsp;p
+                {% elif mode == 'result' %}
+                    {{ row.count }} st
+                {% else %}
+                    {{ row.count }}
+                {% endif %}
+            </strong>
+        </li>
+        {% empty %}
+        <li class="list-group-item text-muted">{{ empty_text|default:"Ingen data" }}</li>
+        {% endfor %}
+    </ul>
+</div>

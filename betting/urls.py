@@ -20,6 +20,7 @@ urlpatterns = [
     path('standing-prediction/<int:competition_id>/', views.standing_predictions_list, name='list-standing-prediction'),
     path('standing-prediction/suggestion/<int:competition_id>/', views.standing_predictions_suggestion, name='list-standing-suggestion'),
     path('statistics/<int:year>/', views.statistics, name='statistics'),
+    path('statistics/<int:year>/highlights/', views.year_highlights, name='year-highlights'),
     path('game/feed.ics', views.calendar_subscription(), name='calendar'),
     path('table-bet/<int:competition_id>/', views.table_bet, name='table-bet'),
     path('table-bet/<int:competition_id>/summary/', views.table_bet_summary, name='table-bet-summary'),

@@ -14,6 +14,8 @@ from .forms import TeamForm, GameForm, BetForm, StandingPredictionForm, TableBet
 from .models import Team, Competition, Game, Bet, StandingPrediction, StandingPredictionTeam, Standing, TeamPosition, MAX_POINTS_PER_GAME, calculate_extra_bet, calculate_extra_bet_outcomes, calculate_position_bounds, get_match_point_histories
 from .probability import RANK_GROUPS, calculate_rank_probabilities, group_probabilities
 
+from collections import defaultdict
+
 DEADLINE_2024 = timezone.make_aware(timezone.datetime(2024, 4, 7, 11))
 DEADLINE_2025 = timezone.make_aware(timezone.datetime(2025, 3, 29, 15))
 DEADLINE_2026 = timezone.make_aware(timezone.datetime(2026, 4, 5, 16, 30))
@@ -1459,3 +1461,345 @@ def world_cup_bet(request, competition_id):
     }
 
     return render(request, 'betting/world_cup_bet.html', context)
+
+from collections import defaultdict
+
+
+def _best_window_streak(point_sequence, window_size):
+    n = len(point_sequence)
+    if n < window_size or window_size <= 0:
+        return None
+
+    current_sum = sum(point_sequence[:window_size])
+    best_sum = current_sum
+
+    for i in range(window_size, n):
+        current_sum += point_sequence[i] - point_sequence[i - window_size]
+        if current_sum > best_sum:
+            best_sum = current_sum
+
+    return {
+        'points': best_sum,
+        'avg': round(best_sum / window_size, 2),
+    }
+
+
+def _predicted_malmo_outcome(bet):
+    game = bet.game
+    if game.home_team_id == 1:
+        diff = bet.home_goals - bet.away_goals
+    elif game.away_team_id == 1:
+        diff = bet.away_goals - bet.home_goals
+    else:
+        return None
+
+    if diff > 0:
+        return 'win'
+    if diff < 0:
+        return 'loss'
+    return 'draw'
+
+
+def _longest_positive_streak(point_sequence):
+    longest = current = 0
+    for pts in point_sequence:
+        if pts is not None and pts > 0:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 0
+    return longest
+
+
+def _summarize_bet_results(bet_list, min_bets_threshold=3, limit=10):
+    result_counts = defaultdict(int)
+    result_points_sum = defaultdict(int)
+
+    for b in bet_list:
+        res_str = b.result()
+        result_counts[res_str] += 1
+        result_points_sum[res_str] += b.points
+
+    common_bets = [
+        {
+            'result': res,
+            'count': cnt,
+            'avg_points': round(result_points_sum[res] / cnt, 2),
+        }
+        for res, cnt in sorted(result_counts.items(), key=lambda x: (-x[1], x[0]))[:limit]
+    ]
+
+    best_bets = [
+        {
+            'result': res,
+            'count': cnt,
+            'avg_points': round(result_points_sum[res] / cnt, 2),
+        }
+        for res, cnt in result_counts.items()
+        if cnt >= min_bets_threshold
+    ]
+    best_bets.sort(key=lambda r: (-r['avg_points'], -r['count'], r['result']))
+
+    return common_bets, best_bets[:limit]
+
+def _game_and_user_highlights(games, bets, users):
+    bets_by_user = defaultdict(list)
+    bets_by_game = defaultdict(list)
+    for b in bets:
+        bets_by_user[b.user_id].append(b)
+        bets_by_game[b.game_id].append(b)
+
+    users_by_id = {u.id: u for u in users}
+    games_by_id = {g.id: g for g in games}
+
+    best_game = None
+    worst_game = None
+    biggest_losses = []
+    consensus_rows = []
+
+    for gid, g_bets in bets_by_game.items():
+        game = games_by_id.get(gid)
+        if not game or not g_bets:
+            continue
+
+        total_pts = sum(b.points for b in g_bets)
+        game_summary = {
+            'game': game,
+            'points': total_pts,
+            'bet_count': len(g_bets),
+            'avg_points': round(total_pts / len(g_bets), 2),
+        }
+        sort_key = (game_summary['points'], game_summary['avg_points'])
+        if best_game is None or sort_key > (best_game['points'], best_game['avg_points']):
+            best_game = game_summary
+        if worst_game is None or sort_key < (worst_game['points'], worst_game['avg_points']):
+            worst_game = game_summary
+
+        # Konsensus
+        result_counts = defaultdict(int)
+        for b in g_bets:
+            result_counts[b.result()] += 1
+        if len(g_bets) >= 2:
+            top_result, top_count = max(result_counts.items(), key=lambda x: x[1])
+            unique_results = len(result_counts)
+            total = len(g_bets)
+            consensus_rows.append({
+                'game': game,
+                'total_bets': total,
+                'unique_results': unique_results,
+                'top_result': top_result,
+                'top_count': top_count,
+                'top_share': round((top_count / total) * 100, 1),
+                'diversity_ratio': round(unique_results / total, 2),
+            })
+
+        # Största tappet mot övriga
+        if len(g_bets) >= 3:
+            points_by_user = {b.user_id: b.points for b in g_bets}
+            for uid, pts in points_by_user.items():
+                others_pts = [p for other_uid, p in points_by_user.items() if other_uid != uid]
+                min_others = min(others_pts)
+                deficit_vs_min = min_others - pts
+                if deficit_vs_min > 0:
+                    biggest_losses.append({
+                        'user': users_by_id[uid],
+                        'game': game,
+                        'user_points': pts,
+                        'min_others': min_others,
+                        'deficit_vs_min': deficit_vs_min,
+                    })
+
+    biggest_losses.sort(key=lambda r: (-r['deficit_vs_min'], r['user_points']))
+
+    high_scoring_rows = []
+    for u in users:
+        u_bets = bets_by_user[u.id]
+        total = len(u_bets)
+        if not total:
+            continue
+        high_scoring = sum(1 for b in u_bets if (b.home_goals + b.away_goals) >= 3)
+        high_scoring_rows.append({
+            'user': u,
+            'total_bets': total,
+            'high_scoring': high_scoring,
+            'high_pct': round((high_scoring / total) * 100, 1),
+            'avg_goals': round(sum(b.home_goals + b.away_goals for b in u_bets) / total, 2),
+        })
+    high_scoring_rows.sort(key=lambda r: (-r['high_pct'], -r['avg_goals']))
+
+    return {
+        'best_game_overall': best_game,
+        'worst_game_overall': worst_game,
+        'biggest_losses': biggest_losses[:5],
+        'high_scoring_rows': high_scoring_rows,
+        'most_consensus': sorted(
+            consensus_rows,
+            key=lambda r: (-r['top_share'], r['unique_results'], -r['total_bets']),
+        )[:5],
+        'least_consensus': sorted(
+            consensus_rows,
+            key=lambda r: (-r['diversity_ratio'], -r['unique_results'], -r['total_bets']),
+        )[:5],
+    }
+
+
+def year_highlights(request, year):
+    ''' Årsstatistik för alla matcher under `year` där tävlingen inte är exkluderad '''
+    current_datetime = timezone.now()
+
+    games = list(
+        Game.objects.filter(
+            start_time__year=year,
+            start_time__lt=current_datetime,
+            competition__excluded=False,
+        )
+        .select_related('home_team', 'away_team', 'competition')
+        .order_by('start_time', 'id')
+    )
+    game_ids = [g.id for g in games]
+    total_games = len(game_ids)
+
+    bets = list(
+        Bet.objects.filter(game_id__in=game_ids)
+        .select_related('user', 'game', 'game__home_team', 'game__away_team')
+    )
+
+    users = list(
+        CustomUser.objects.filter(id__in={b.user_id for b in bets})
+        .order_by('first_name', 'username')
+    )
+
+    bets_by_user_game = defaultdict(dict)
+    for bet in bets:
+        bets_by_user_game[bet.user_id][bet.game_id] = bet
+
+    six_point_rows = []
+    zero_point_rows = []
+    missed_bet_rows = []
+    streak_rows = []
+    efficiency_rows = []
+
+    for user in users:
+        u_bets = bets_by_user_game[user.id]
+
+        count_6 = sum(1 for b in u_bets.values() if b.points == 6)
+        count_0 = sum(1 for b in u_bets.values() if b.points == 0)
+        missing_bets = max(0, total_games - len(u_bets))
+        total_missed = missing_bets
+
+        six_point_rows.append({'user': user, 'count': count_6})
+        zero_point_rows.append({'user': user, 'count': count_0})
+        missed_bet_rows.append({
+            'user': user,
+            'missing_bets': missing_bets,
+            'zero_points': count_0,
+            'total_missed': total_missed,
+        })
+
+        seq = [u_bets[gid].points if gid in u_bets else 0 for gid in game_ids]
+        s3 = _best_window_streak(seq, 3)
+        s5 = _best_window_streak(seq, 5)
+        s10 = _best_window_streak(seq, 10)
+        longest_streak = _longest_positive_streak(seq)
+
+        streak_rows.append({
+            'user': user,
+            'streak_3': s3,
+            'streak_5': s5,
+            'streak_10': s10,
+            'longest_streak': longest_streak,
+        })
+
+        placed_count = len(u_bets)
+        total_pts = sum(b.points for b in u_bets.values())
+        hits = sum(1 for b in u_bets.values() if b.points > 0)
+        efficiency_rows.append({
+            'user': user,
+            'placed_bets': placed_count,
+            'total_points': total_pts,
+            'avg_points': round(total_pts / placed_count, 2) if placed_count else 0.0,
+            'hit_rate': round((hits / placed_count) * 100, 1) if placed_count else 0.0,
+        })
+
+    six_point_rows.sort(key=lambda r: r['count'], reverse=True)
+    zero_point_rows.sort(key=lambda r: r['count'], reverse=True)
+    missed_bet_rows.sort(key=lambda r: (r['total_missed'], r['zero_points']), reverse=True)
+    streak_rows.sort(
+        key=lambda r: (
+            r['longest_streak'],
+            r['streak_10']['avg'] if r['streak_10'] else -1,
+            r['streak_5']['avg'] if r['streak_5'] else -1,
+            r['streak_3']['avg'] if r['streak_3'] else -1,
+        ),
+        reverse=True,
+    )
+    efficiency_rows.sort(key=lambda r: (r['avg_points'], r['hit_rate']), reverse=True)
+
+# Flest bet där spelaren gissat Malmö-vinst / oavgjort / Malmö-förlust (inkl. %)
+    malmo_pred_win_counts = defaultdict(int)
+    malmo_pred_draw_counts = defaultdict(int)
+    malmo_pred_loss_counts = defaultdict(int)
+
+    for b in bets:
+        pred = _predicted_malmo_outcome(b)
+        if pred == 'win':
+            malmo_pred_win_counts[b.user_id] += 1
+        elif pred == 'draw':
+            malmo_pred_draw_counts[b.user_id] += 1
+        elif pred == 'loss':
+            malmo_pred_loss_counts[b.user_id] += 1
+
+    def _build_malmo_rows(counts_dict):
+        rows = []
+        for u in users:
+            win_c = malmo_pred_win_counts[u.id]
+            draw_c = malmo_pred_draw_counts[u.id]
+            loss_c = malmo_pred_loss_counts[u.id]
+            total_malmo = win_c + draw_c + loss_c
+            cnt = counts_dict[u.id]
+            pct = round((cnt / total_malmo) * 100, 1) if total_malmo else 0.0
+            rows.append({
+                'user': u,
+                'count': cnt,
+                'pct': pct,
+            })
+        rows.sort(key=lambda r: (-r['count'], -r['pct']))
+        return rows
+
+    malmo_win_rows = _build_malmo_rows(malmo_pred_win_counts)
+    malmo_draw_rows = _build_malmo_rows(malmo_pred_draw_counts)
+    malmo_loss_rows = _build_malmo_rows(malmo_pred_loss_counts)
+
+    # Årets vanligaste bet & bästa bet (snittpoäng)
+    min_bets_threshold = 3
+    malmo_home_bets = [b for b in bets if b.game.home_team_id == 1]
+    malmo_away_bets = [b for b in bets if b.game.away_team_id == 1]
+    other_bets = [b for b in bets if b.game.home_team_id != 1 and b.game.away_team_id != 1]
+
+    common_bets_home, best_bets_home = _summarize_bet_results(malmo_home_bets, min_bets_threshold)
+    common_bets_away, best_bets_away = _summarize_bet_results(malmo_away_bets, min_bets_threshold)
+    common_bets_other, best_bets_other = _summarize_bet_results(other_bets, min_bets_threshold)
+
+    context = {
+        'year': year,
+        'total_games': total_games,
+        'six_point_rows': six_point_rows,
+        'zero_point_rows': zero_point_rows,
+        'missed_bet_rows': missed_bet_rows,
+        'streak_rows': streak_rows,
+        'malmo_win_rows': malmo_win_rows,
+        'malmo_draw_rows': malmo_draw_rows,
+        'malmo_loss_rows': malmo_loss_rows,
+        'common_bets_home': common_bets_home,
+        'best_bets_home': best_bets_home,
+        'common_bets_away': common_bets_away,
+        'best_bets_away': best_bets_away,
+        'common_bets_other': common_bets_other,
+        'best_bets_other': best_bets_other,
+        'min_bets_threshold': str(min_bets_threshold),
+        'efficiency_rows': efficiency_rows,
+    }
+
+    context.update(_game_and_user_highlights(games, bets, users))
+
+    return render(request, 'betting/year_highlights.html', context)
